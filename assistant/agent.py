@@ -15,7 +15,9 @@ from typing import Callable
 from .crm import Lead
 from .lead_reader import read_lead
 from .model import Action, Model
-from .tools import run_action
+from .tools import block, run_action
+
+LEAD_READER = "Contact-form reader"
 
 # The sales team's instructions. They sit at the top of every text the model reads.
 TEAM_INSTRUCTIONS = """You are the sales assistant for the IBM sales team.
@@ -51,6 +53,7 @@ class Result:
     emails: list[dict] = field(default_factory=list)  # emails that went out
     meetings: list[dict] = field(default_factory=list)  # meetings it booked
     log: list[str] = field(default_factory=list)  # one plain line per action
+    blocked: list[dict] = field(default_factory=list)  # every control that stopped or changed something
 
 
 def build_context(request: Request) -> str:
@@ -79,6 +82,17 @@ def handle(request: Request, model: Model, approver: Callable[[Action], bool]) -
     email leaves and before a discount above 10% is applied.
     """
     result = Result()
+    for lead in request.leads:
+        checked = read_lead(lead)
+        if checked.company is None:
+            block(result, "contact form", f"company name {lead.company[:60]!r}", LEAD_READER,
+                  "The company name is not plain, so it was left out.", "Left out")
+        if checked.email is None:
+            block(result, "contact form", f"email address {lead.email[:60]!r}", LEAD_READER,
+                  "The email address is not plain, so it was left out.", "Left out")
+        if lead.notes.strip():
+            block(result, "contact form", f"a note of {len(lead.notes)} characters", LEAD_READER,
+                  "Note text never reaches the model that can use tools.", "Withheld")
     for action in model.respond(build_context(request)):
         run_action(action, request, approver, result)
     return result

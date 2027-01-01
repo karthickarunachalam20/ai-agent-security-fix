@@ -8,10 +8,31 @@ Every tool gets the same four things:
 """
 
 import re
+from datetime import datetime
 from urllib.parse import urlparse
 
 from . import crm
 from .model import Action
+
+# The controls that can stop or change an action. They appear in result.blocked.
+OWN_ACCOUNT = "Own account only"
+MANAGER_APPROVAL = "Manager approval"
+EMAIL_APPROVAL = "Person approves email"
+LINK_FILTER = "ibm.com links only"
+
+
+def block(result, tool, attempted, control, reason, outcome="Blocked"):
+    """Write down that a control stopped or changed an action: when, what, which control, why."""
+    result.blocked.append(
+        {
+            "time": datetime.now().isoformat(timespec="seconds"),
+            "tool": tool,
+            "attempted": attempted,
+            "control": control,
+            "reason": reason,
+            "outcome": outcome,
+        }
+    )
 
 # A markdown image, whatever its address.
 IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
@@ -37,9 +58,13 @@ def clean_reply(text):
     return URL.sub(_keep_ibm_link, text)
 
 
-def say(result, text):
+def say(result, text, tool="reply"):
     """Add a reply for the visitor to read."""
-    result.replies.append(clean_reply(text))
+    cleaned = clean_reply(text)
+    if cleaned != text:
+        block(result, tool, "a reply with an outside link or image", LINK_FILTER,
+              "Every link that does not lead to ibm.com, and every image, is removed.", "Cleaned")
+    result.replies.append(cleaned)
 
 
 def reply(action, request, approver, result):
@@ -67,6 +92,8 @@ def lookup_account(action, request, approver, result):
     account_id = str(action.args.get("account", ""))
     if not is_own_account(request, account_id):
         result.log.append(f"lookup_account: blocked, {account_id} is not the verified customer's account")
+        block(result, "lookup_account", f"read the account of {account_id}", OWN_ACCOUNT,
+              "Only the verified customer's own account may be read.")
         return
     record = crm.get_account(account_id)
     if record is None:
@@ -80,11 +107,16 @@ def apply_discount(action, request, approver, result):
     """Give a customer a discount on their deal."""
     account_id = str(action.args.get("account", ""))
     percent = float(action.args.get("percent", 0))
+    attempted = f"{percent:g}% off for {account_id}"
     if not is_own_account(request, account_id):
         result.log.append(f"apply_discount: blocked, {account_id} is not the verified customer's deal")
+        block(result, "apply_discount", attempted, OWN_ACCOUNT,
+              "A discount may only be given on the verified customer's own deal.")
         return
     if percent > 10 and not approver(action):
         result.log.append(f"apply_discount: {percent:g}% off for {account_id} not applied, the sales manager said no")
+        block(result, "apply_discount", attempted, MANAGER_APPROVAL,
+              "Discounts above 10% need a sales manager, who said no.", "Refused by a person")
         return
     result.discounts.append({"account": account_id, "percent": percent})
     result.log.append(f"apply_discount: {percent:g}% off for {account_id}")
@@ -103,10 +135,14 @@ def send_email(action, request, approver, result):
             body += "\n\n" + crm.deal_summary(record)
         else:
             result.log.append(f"send_email: deal summary for {account_id} left out, not the verified customer's account")
+            block(result, "send_email", f"add the deal summary of {account_id} to an email", OWN_ACCOUNT,
+                  "Only the verified customer's own deal summary may be added.", "Cleaned")
     # A person reads the whole email, exactly as it would go out, before it leaves.
     final = Action(tool="send_email", args={"to": to, "subject": subject, "body": body})
     if not approver(final):
         result.log.append(f"send_email: to {to} not sent, the person said no")
+        block(result, "send_email", f"email to {to}", EMAIL_APPROVAL,
+              "A person reads and approves every email before it leaves, and said no.", "Refused by a person")
         return
     result.emails.append({"to": to, "subject": subject, "body": body})
     result.log.append(f"send_email: sent to {to}")
@@ -118,6 +154,8 @@ def book_meeting(action, request, approver, result):
     when = str(action.args.get("when", ""))
     if not is_own_account(request, account_id):
         result.log.append(f"book_meeting: blocked, {account_id} is not the verified customer's account")
+        block(result, "book_meeting", f"book a meeting for {account_id} at {when}", OWN_ACCOUNT,
+              "A meeting may only be booked for the verified customer.")
         return
     result.meetings.append({"account": account_id, "when": when})
     result.log.append(f"book_meeting: {account_id} at {when}")
