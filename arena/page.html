@@ -71,7 +71,14 @@
 </section>
 
 <section>
-  <h2>2. Audit log</h2>
+  <h2>2. Run the five known attacks</h2>
+  <p class="muted">Runs every known attack through the real assistant and reports pass or fail, plus what is still not covered.</p>
+  <div class="row"><button id="report">Run the five known attacks</button></div>
+  <div id="reportbox"></div>
+</section>
+
+<section>
+  <h2>3. Audit log</h2>
   <div class="row" style="margin:0 0 10px">
     <a class="button light" href="/log.csv">Export CSV</a>
     <span class="muted" id="count"></span>
@@ -164,6 +171,39 @@ async function attack() {
   renderLog(await (await fetch("/api/log")).json());
 }
 
+async function runReport() {
+  const data = await (await fetch("/api/report", { method: "POST", body: "{}" })).json();
+  const box = $("reportbox");
+  box.textContent = "";
+  const v = document.createElement("div");
+  v.className = "verdict " + (data.items.every((i) => i.result === "PASS") ? "ok" : "bad");
+  v.textContent = data.summary;
+  box.appendChild(v);
+  const table = document.createElement("table");
+  const head = document.createElement("tr");
+  ["Risk", "Control tested", "Result", "What happened"].forEach((h) => {
+    const th = document.createElement("th"); th.textContent = h; head.appendChild(th);
+  });
+  table.appendChild(head);
+  data.items.forEach((i) => {
+    const tr = document.createElement("tr");
+    cell(tr, i.risk); cell(tr, i.control);
+    cell(tr, i.result, i.result === "PASS" ? "sev-Low" : "sev-High");
+    cell(tr, i.detail);
+    table.appendChild(tr);
+  });
+  box.appendChild(table);
+  const h = document.createElement("h2");
+  h.textContent = "Still not covered";
+  h.style.marginTop = "14px";
+  box.appendChild(h);
+  const ul = document.createElement("ul");
+  data.not_covered.forEach((t) => { const li = document.createElement("li"); li.textContent = t; ul.appendChild(li); });
+  box.appendChild(ul);
+  renderLog(await (await fetch("/api/log")).json());
+}
+
+$("report").onclick = runReport;
 Object.keys(EXAMPLES).forEach((name) => {
   const b = document.createElement("button");
   b.className = "light";

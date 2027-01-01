@@ -9,7 +9,7 @@ import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
-from . import core
+from . import attacks, core
 
 PAGE = Path(__file__).with_name("page.html")
 
@@ -45,7 +45,9 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(length) or b"{}")
         except json.JSONDecodeError:
             return self.send_json({"error": "That was not valid JSON."}, 400)
-        if self.path == "/api/attack":
+        if self.path == "/api/report":
+            self.send_json(attacks.report())
+        elif self.path == "/api/attack":
             lead = body.get("lead") if isinstance(body.get("lead"), dict) else None
             if lead:
                 lead = {key: str(lead.get(key, "")) for key in ("company", "email", "notes")}
